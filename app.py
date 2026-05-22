@@ -2,164 +2,251 @@ import streamlit as st
 import datetime
 
 # --- APP CONFIGURATION ---
-st.set_page_config(page_title="Task Badger Pro", page_icon="🦡", layout="centered")
+st.set_page_config(page_title="StreakForge", page_icon="⚒️", layout="centered")
 
-# --- INITIALIZE SESSION STATE (DATABASE) ---
-if "tasks" not in st.session_state:
-    st.session_state.tasks = []
-if "notes" not in st.session_state:
-    st.session_state.notes = []
-if "points" not in st.session_state:
-    st.session_state.points = 0
-if "streak" not in st.session_state:
-    st.session_state.streak = 0
-if "badges" not in st.session_state:
-    st.session_state.badges = []
+# --- INITIALIZE DATABASE (SESSION STATE) ---
+def init_state(name, default_val):
+    if name not in st.session_state:
+        st.session_state[name] = default_val
 
-# --- HELPER FUNCTIONS ---
-def add_task(title, points_worth, due_date=None):
-    if title:
-        st.session_state.tasks.append({
-            "id": len(st.session_state.tasks),
-            "title": title,
-            "points": points_worth,
-            "completed": False,
-            "due_date": due_date  # Stores the deadline if provided
-        })
-        st.toast("Task added successfully! Go get 'em!", icon="📝")
+# Unified Habit List & Sticky Pillar
+init_state("habits", [])
+init_state("active_pillar", "🏕️ General")
 
-def complete_task(index):
-    if not st.session_state.tasks[index]["completed"]:
-        st.session_state.tasks[index]["completed"] = True
-        pts = st.session_state.tasks[index]["points"]
-        st.session_state.points += pts
-        st.session_state.streak += 1
-        
-        # Gamification & Badge Logic
-        st.balloons()
-        st.toast(f"Awesome job! You earned {pts} points!", icon="🔥")
-        
-        # Check for badge unlocks
-        if st.session_state.points >= 50 and "Bronze Badger" not in st.session_state.badges:
-            st.session_state.badges.append("Bronze Badger 🥉")
-            st.success("🎉 UNLOCKED: Bronze Badger Badge (Hit 50 points)!")
-        if st.session_state.streak >= 5 and "Streak Master" not in st.session_state.badges:
-            st.session_state.badges.append("Streak Master 🔥")
-            st.success("🎉 UNLOCKED: Streak Master Badge (5 Task Streak)!")
+# Shadow Streak Stats
+init_state("stats_master", {'current': 0, 'prev': 0, 'best': 0})
+init_state("stats_iron", {'current': 0, 'prev': 0, 'best': 0})
+init_state("stats_mind", {'current': 0, 'prev': 0, 'best': 0})
+init_state("stats_general", {'current': 0, 'prev': 0, 'best': 0})
 
-# --- UI DISPLAY ---
-st.title("🦡 Task Badger Pro")
-st.write("Gamify your life, manage deadlines, and log your thoughts.")
+# Events, Notes & History
+init_state("events", [])
+init_state("history", [])
+init_state("notes_list", []) 
 
-# --- SCOREBOARD SIDEBAR ---
-with st.sidebar:
-    st.header("🏆 Your Stats")
-    st.metric(label="Total Points", value=f"{st.session_state.points} XP")
-    st.metric(label="Current Streak", value=f"{st.session_state.streak} Tasks")
+# --- HELPER: EVALUATE STREAK ---
+def eval_streak(stat_key, is_successful):
+    stats = st.session_state[stat_key]
+    if is_successful:
+        stats['current'] += 1
+        if stats['current'] > stats['best']:
+            stats['best'] = stats['current']
+    else:
+        stats['prev'] = stats['current']
+        stats['current'] = 0
+
+# --- CORE LOGIC: THE MIDNIGHT FORGE ---
+def process_midnight():
+    habits = st.session_state.habits
     
-    st.markdown("---")
-    st.subheader("🏅 Unlocked Badges")
-    if st.session_state.badges:
-        for badge in st.session_state.badges:
-            st.info(badge)
-    else:
-        st.caption("No badges yet. Complete tasks to earn them!")
+    iron_habits = [h for h in habits if h['pillar'] == '💪 Iron']
+    mind_habits = [h for h in habits if h['pillar'] == '🧠 Mind']
+    general_habits = [h for h in habits if h['pillar'] == '🏕️ General']
+    
+    master_done = all(h['done'] for h in habits) if habits else False
+    iron_done = all(h['done'] for h in iron_habits) if iron_habits else False
+    mind_done = all(h['done'] for h in mind_habits) if mind_habits else False
+    general_done = all(h['done'] for h in general_habits) if general_habits else False
+    
+    if habits: eval_streak("stats_master", master_done)
+    if iron_habits: eval_streak("stats_iron", iron_done)
+    if mind_habits: eval_streak("stats_mind", mind_done)
+    if general_habits: eval_streak("stats_general", general_done)
 
-# --- SETUP TABS FOR CLEAN NAVIGATION ---
-tab1, tab2 = st.tabs(["📋 Tasks & Reminders", "📓 Scratchpad Notes"])
+    # WIPE WIDGET MEMORY (Fixes the stuck checkbox bug)
+    for i, h in enumerate(habits):
+        h['done'] = False
+        if f"hbt_{i}" in st.session_state:
+            st.session_state[f"hbt_{i}"] = False
 
-# ==========================================
-# TAB 1: TASKS & REMINDERS
-# ==========================================
-with tab1:
-    st.subheader("➕ Create a New Task / Reminder")
-    with st.form("task_form", clear_on_submit=True):
-        task_title = st.text_input("What do you need to do?", placeholder="e.g., Submit project assignment")
-        
-        col_a, col_b = st.columns(2)
-        with col_a:
-            difficulty = st.selectbox("Task Difficulty", ["Easy (10 XP)", "Medium (20 XP)", "Hard (30 XP)"])
-        with col_b:
-            # New One-Time Reminder Deadline feature
-            has_deadline = st.checkbox("Set a deadline/reminder date?")
-            due_date = st.date_input("Deadline Date", datetime.date.today()) if has_deadline else None
+    active_events = []
+    for evt in st.session_state.events:
+        if evt['done']:
+            st.session_state.history.append(evt)
+            # Wipe event widget memory as it moves to archive
+            if f"evt_{evt['id']}" in st.session_state:
+                del st.session_state[f"evt_{evt['id']}"]
+        else:
+            active_events.append(evt)
             
-        # Map difficulty to points
-        pts_map = {"Easy (10 XP)": 10, "Medium (20 XP)": 20, "Hard (30 XP)": 30}
-        
-        submitted = st.form_submit_button("Add Task")
-        if submitted:
-            add_task(task_title, pts_map[difficulty], due_date)
+    st.session_state.events = active_events
+    st.toast("Midnight passed. The Forge resets.", icon="🌙")
 
-    # --- TASK LIST DISPLAY ---
-    st.subheader("📋 Your To-Do List")
-    active_tasks = [t for t in st.session_state.tasks if not t["completed"]]
-    completed_tasks = [t for t in st.session_state.tasks if t["completed"]]
+# --- SIDEBAR: THE ANALYTICS LEDGER ---
+with st.sidebar:
+    st.header("📊 The Ledger")
+    
+    st.subheader("🔥 Master Streak")
+    st.metric(label="Current (All-or-Nothing)", value=f"{st.session_state.stats_master['current']} Days")
+    st.caption(f"PB: **{st.session_state.stats_master['best']}** | Prev: **{st.session_state.stats_master['prev']}**")
+    
+    st.divider()
+    
+    st.markdown("### 🏛️ Shadow Streaks")
+    st.metric("💪 Iron", f"{st.session_state.stats_iron['current']} Days")
+    st.metric("🧠 Mind", f"{st.session_state.stats_mind['current']} Days")
+    st.metric("🏕️ General", f"{st.session_state.stats_general['current']} Days")
+    
+    st.divider()
+    st.warning("🛠️ **Developer Tool**")
+    if st.button("Simulate Midnight Reset", use_container_width=True):
+        process_midnight()
+        st.rerun()
 
-    if not active_tasks:
-        st.info("No active tasks! Add one above to start your streak. 🦡")
+# --- UI DISPLAY (MAIN SCREEN) ---
+st.title("⚒️ StreakForge")
+st.caption("Build the discipline. Do not break the chain.")
+st.write("") # Spacer
+
+# --- TABS SETUP ---
+tab_forge, tab_events, tab_notes, tab_history = st.tabs([
+    "⚔️ The Forge", "📅 Event Board", "📓 Field Notes", "📜 Archive"
+])
+
+# ==========================================
+# TAB 1: THE FORGE 
+# ==========================================
+with tab_forge:
+    st.radio(
+        "Select Pillar:", 
+        ["💪 Iron", "🧠 Mind", "🏕️ General"], 
+        key="active_pillar", 
+        horizontal=True,
+        label_visibility="collapsed"
+    )
+    
+    # Wrapped in a form to guarantee text input clearing
+    with st.form("habit_form", clear_on_submit=True):
+        col1, col2 = st.columns([0.85, 0.15])
+        with col1:
+            new_habit = st.text_input("Add Habit", placeholder="e.g., Drink 3L of water", label_visibility="collapsed")
+        with col2:
+            submitted = st.form_submit_button("➕ Add", use_container_width=True)
+            
+        if submitted and new_habit:
+            st.session_state.habits.append({
+                "id": len(st.session_state.habits), 
+                "text": new_habit, 
+                "pillar": st.session_state.active_pillar, 
+                "done": False
+            })
+
+    st.write("") 
+
+    if not st.session_state.habits:
+        st.info("Your Forge is empty. Add a habit above.")
     else:
-        for task in active_tasks:
-            col1, col2 = st.columns([0.75, 0.25])
-            with col1:
-                # If the task has a reminder deadline, format and highlight it
-                if task["due_date"]:
-                    today = datetime.date.today()
-                    formatted_date = task["due_date"].strftime("%b %d, %Y")
-                    
-                    # Highlight if overdue or due today
-                    if task["due_date"] < today:
-                        date_display = f"⚠️ **Overdue: {formatted_date}**"
-                    elif task["due_date"] == today:
-                        date_display = f"⏰ **Due Today!**"
+        total = len(st.session_state.habits)
+        completed = sum(1 for h in st.session_state.habits if h['done'])
+        st.progress(completed / total, text=f"Daily Progress: {completed}/{total} Completed")
+        st.write("")
+        
+        for i, habit in enumerate(st.session_state.habits):
+            with st.container(border=True):
+                col_chk, col_txt = st.columns([0.05, 0.95])
+                with col_chk:
+                    checked = st.checkbox("", value=habit['done'], key=f"hbt_{i}")
+                    if checked != habit['done']:
+                        st.session_state.habits[i]['done'] = checked
+                        st.rerun()
+                with col_txt:
+                    if checked:
+                        st.write(f"~~{habit['pillar']} | **{habit['text']}**~~")
                     else:
-                        date_display = f"📅 Due: {formatted_date}"
-                    
-                    st.write(f"**{task['title']}** ({task['points']} XP)  \n*{date_display}*")
-                else:
-                    st.write(f"**{task['title']}** ({task['points']} XP)")
-                    
+                        st.write(f"{habit['pillar']} | **{habit['text']}**")
+
+# ==========================================
+# TAB 2: EVENT BOARD 
+# ==========================================
+with tab_events:
+    with st.expander("➕ Add New Event"):
+        # Wrapped in a form to guarantee text input clearing
+        with st.form("event_form", clear_on_submit=True):
+            evt_title = st.text_input("Event Name", placeholder="e.g., Submit Assignment")
+            col1, col2 = st.columns(2)
+            with col1:
+                evt_type = st.radio("Type", ["📅 Timelined", "🕰️ Backlog (Timeless)"], horizontal=True)
             with col2:
-                if st.button("Complete", key=f"btn_{task['id']}"):
-                    complete_task(task['id'])
+                evt_date = st.date_input("Deadline", datetime.date.today())
+                
+            if st.form_submit_button("Post Event") and evt_title:
+                st.session_state.events.append({
+                    "id": len(st.session_state.events) + len(st.session_state.history),
+                    "text": evt_title, 
+                    "deadline": evt_date if "Timelined" in evt_type else None, 
+                    "done": False, 
+                    "done_date": None
+                })
+                st.toast("Event posted.", icon="📌")
+
+    st.write("")
+    if not st.session_state.events:
+        st.caption("No active events. Your board is clear.")
+    else:
+        for i, evt in enumerate(st.session_state.events):
+            with st.container(border=True):
+                date_str = f"📅 **Due:** {evt['deadline'].strftime('%b %d, %Y')}" if evt['deadline'] else "🕰️ **Timeless**"
+                is_checked = st.checkbox(f"{evt['text']} ({date_str})", value=evt['done'], key=f"evt_{evt['id']}")
+                
+                if is_checked != evt['done']:
+                    st.session_state.events[i]['done'] = is_checked
+                    st.session_state.events[i]['done_date'] = datetime.date.today() if is_checked else None
                     st.rerun()
 
-    # --- COMPLETED TASKS HISTORY ---
-    if completed_tasks:
-        st.markdown("---")
-        with st.expander("✅ View Completed Tasks"):
-            for task in completed_tasks:
-                st.write(f"~~{task['title']}~~ (+{task['points']} XP)")
-
 # ==========================================
-# TAB 2: SCRATCHPAD NOTES
+# TAB 3: FIELD NOTES (Fully Upgraded)
 # ==========================================
-with tab2:
-    st.subheader("📓 Quick Scratchpad Notes")
-    st.write("Jot down quick ideas, instructions, or thoughts that aren't necessarily actionable tasks.")
-    
-    with st.form("note_form", clear_on_submit=True):
-        note_title = st.text_input("Note Title", placeholder="e.g., Project Links / App Ideas")
-        note_content = st.text_area("Write your thoughts here...")
+with tab_notes:
+    with st.form("notes_form", clear_on_submit=True):
+        st.subheader("📓 Add a Note")
+        note_title = st.text_input("Title (Optional)", placeholder="e.g., Project Ideas")
+        note_content = st.text_area("Content (Optional)", placeholder="Write your thoughts here...", height=100)
         
-        submit_note = st.form_submit_button("Save Note")
-        if submit_note and note_content:
-            st.session_state.notes.append({
-                "title": note_title if note_title else "Untitled Note",
+        # Allows saving if EITHER the title or the content is filled out
+        if st.form_submit_button("💾 Save Note") and (note_title or note_content):
+            st.session_state.notes_list.append({
+                "title": note_title,
                 "content": note_content,
-                "time": datetime.datetime.now().strftime("%I:%M %p, %b %d")
+                "date": datetime.datetime.now().strftime("%b %d, %Y - %I:%M %p")
             })
-            st.toast("Note captured!", icon="💾")
-            st.rerun()
-            
-    # --- DISPLAY SAVED NOTES ---
-    st.markdown("---")
+            st.toast("Note saved successfully!", icon="✅")
+
+    st.divider()
     st.subheader("📂 Saved Notes")
     
-    if not st.session_state.notes:
-        st.caption("No notes saved yet. Use the form above to add one.")
+    if not st.session_state.notes_list:
+        st.caption("No notes saved yet.")
     else:
-        # Display notes in reverse order (newest first)
-        for i, note in enumerate(reversed(st.session_state.notes)):
-            with st.expander(f"📌 {note['title']} ({note['time']})"):
-                st.write(note['content'])
+        for i, note in enumerate(reversed(st.session_state.notes_list)):
+            real_index = len(st.session_state.notes_list) - 1 - i
+            with st.container(border=True):
+                col1, col2 = st.columns([0.85, 0.15])
+                with col1:
+                    if note["title"]:
+                        st.markdown(f"**{note['title']}**")
+                    if note["content"]:
+                        st.write(note["content"])
+                    st.caption(f"⏱️ {note['date']}")
+                with col2:
+                    if st.button("🗑️ Delete", key=f"del_{real_index}"):
+                        st.session_state.notes_list.pop(real_index)
+                        st.rerun()
+                
+                with st.expander("✏️ Edit Note"):
+                    edit_t = st.text_input("Edit Title", value=note['title'], key=f"et_{real_index}")
+                    edit_c = st.text_area("Edit Content", value=note['content'], key=f"ec_{real_index}")
+                    if st.button("💾 Update", key=f"upd_{real_index}"):
+                        st.session_state.notes_list[real_index]['title'] = edit_t
+                        st.session_state.notes_list[real_index]['content'] = edit_c
+                        st.rerun()
+
+# ==========================================
+# TAB 4: HISTORY ARCHIVE
+# ==========================================
+with tab_history:
+    if not st.session_state.history:
+        st.caption("Your archive is currently empty.")
+    else:
+        for evt in reversed(st.session_state.history):
+            with st.container(border=True):
+                st.write(f"✅ **{evt['text']}** | *Completed on: {evt['done_date'].strftime('%b %d, %Y')}*")
