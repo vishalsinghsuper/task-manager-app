@@ -1,15 +1,37 @@
 import streamlit as st
 import datetime
 
-# --- APP CONFIGURATION ---
-st.set_page_config(page_title="StreakForge", page_icon="⚒️", layout="centered")
+# --- APP CONFIGURATION & NATIVE 3-DOT MENU ---
+about_text = """
+**About StreakForge**
+
+StreakForge is a gamified productivity engine designed to forge unbreakable discipline. Built on an "All-or-Nothing" accountability system, it forces you to execute your daily requirements while independently tracking your progress across the different pillars of your life. 
+
+**Core Features:**
+* **The Master Forge:** A unified habit tracker enforcing daily discipline.
+* **Shadow Streaks:** Granular analytics tracking your Iron, Mind, and General progression.
+* **The Event Board:** A tactical space for strict deadlines and timeless goals.
+
+Forged by: **Vishal Kumar Singh**
+"""
+
+st.set_page_config(
+    page_title="StreakForge", 
+    page_icon="⚒️", 
+    layout="centered",
+    menu_items={
+        'Get Help': None,
+        'Report a bug': "mailto:vishal.singh.cb24@ggits.net?subject=StreakForge%20Bug%20Report",
+        'About': about_text
+    }
+)
 
 # --- INITIALIZE DATABASE (SESSION STATE) ---
 def init_state(name, default_val):
     if name not in st.session_state:
         st.session_state[name] = default_val
 
-# Unified Habit List & Sticky Pillar
+# Unified Habit List & Sticky Pillar (DEFAULT IS GENERAL)
 init_state("habits", [])
 init_state("active_pillar", "🏕️ General")
 
@@ -72,40 +94,51 @@ def process_midnight():
     st.session_state.events = active_events
     st.toast("Midnight passed. The Forge resets.", icon="🌙")
 
-# --- SIDEBAR: THE ANALYTICS LEDGER ---
+# --- SIDEBAR: THE ANALYTICS LEDGER & SETTINGS ---
 with st.sidebar:
     st.header("📊 The Ledger")
     
     st.subheader("🔥 Master Streak")
-    st.metric(label="Current (All-or-Nothing)", value=f"{st.session_state.stats_master['current']} Days")
-    st.caption(f"PB: **{st.session_state.stats_master['best']}** | Prev: **{st.session_state.stats_master['prev']}**")
+    st.metric(label="Current Streak", value=f"{st.session_state.stats_master['current']} Days")
+    
+    # Visual Polish for Analytics
+    c1, c2 = st.columns(2)
+    c1.metric("⏪ Prev", st.session_state.stats_master['prev'])
+    c2.metric("🏆 PB", st.session_state.stats_master['best'])
     
     st.divider()
     
     st.markdown("### 🏛️ Shadow Streaks")
-    st.metric("💪 Iron", f"{st.session_state.stats_iron['current']} Days")
-    st.metric("🧠 Mind", f"{st.session_state.stats_mind['current']} Days")
-    st.metric("🏕️ General", f"{st.session_state.stats_general['current']} Days")
+    st.write(f"💪 Iron: **{st.session_state.stats_iron['current']}** | 🧠 Mind: **{st.session_state.stats_mind['current']}** | 🏕️ Gen: **{st.session_state.stats_general['current']}**")
     
+    st.divider()
+    
+    st.subheader("⚙️ Reset App")
+    with st.expander("Reset Forge"):
+        st.warning("This will clear all habits, events, and streaks. **Your saved notes will remain untouched.**")
+        if st.button("**CONFIRM RESET**"):
+            # Selective reset: leave notes_list out!
+            st.session_state.habits = []
+            st.session_state.events = []
+            st.session_state.history = []
+            st.session_state.stats_master = {'current': 0, 'prev': 0, 'best': 0}
+            st.session_state.stats_iron = {'current': 0, 'prev': 0, 'best': 0}
+            st.session_state.stats_mind = {'current': 0, 'prev': 0, 'best': 0}
+            st.session_state.stats_general = {'current': 0, 'prev': 0, 'best': 0}
+            st.rerun()
+
     st.divider()
     st.warning("🛠️ **Developer Tool**")
     if st.button("Simulate Midnight Reset", use_container_width=True):
         process_midnight()
         st.rerun()
-
-# --- UI DISPLAY (MAIN SCREEN) ---
-st.title("⚒️ StreakForge")
-st.caption("Build the discipline. Do not break the chain.")
-st.write("") # Spacer
-
+# ==========================================
+# TAB 1: THE FORGE 
+# ==========================================
 # --- TABS SETUP ---
 tab_forge, tab_events, tab_notes, tab_history = st.tabs([
     "⚔️ The Forge", "📅 Event Board", "📓 Field Notes", "📜 Archive"
 ])
-
-# ==========================================
-# TAB 1: THE FORGE 
-# ==========================================
 with tab_forge:
     st.radio(
         "Select Pillar:", 
@@ -115,7 +148,6 @@ with tab_forge:
         label_visibility="collapsed"
     )
     
-    # Wrapped in a form to guarantee text input clearing
     with st.form("habit_form", clear_on_submit=True):
         col1, col2 = st.columns([0.85, 0.15])
         with col1:
@@ -160,7 +192,6 @@ with tab_forge:
 # ==========================================
 with tab_events:
     with st.expander("➕ Add New Event"):
-        # Wrapped in a form to guarantee text input clearing
         with st.form("event_form", clear_on_submit=True):
             evt_title = st.text_input("Event Name", placeholder="e.g., Submit Assignment")
             col1, col2 = st.columns(2)
@@ -194,7 +225,7 @@ with tab_events:
                     st.rerun()
 
 # ==========================================
-# TAB 3: FIELD NOTES (Fully Upgraded)
+# TAB 3: FIELD NOTES 
 # ==========================================
 with tab_notes:
     with st.form("notes_form", clear_on_submit=True):
@@ -202,7 +233,6 @@ with tab_notes:
         note_title = st.text_input("Title (Optional)", placeholder="e.g., Project Ideas")
         note_content = st.text_area("Content (Optional)", placeholder="Write your thoughts here...", height=100)
         
-        # Allows saving if EITHER the title or the content is filled out
         if st.form_submit_button("💾 Save Note") and (note_title or note_content):
             st.session_state.notes_list.append({
                 "title": note_title,
